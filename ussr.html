@@ -1,0 +1,1181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Soviet Strike - USSR Themed Shooter</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      margin: 0;
+      padding: 0;
+      background: #000;
+      overflow: hidden;
+      touch-action: manipulation;
+    }
+    html, body, #root {
+      height: 100%;
+      width: 100%;
+    }
+    /* Prevent pull-to-refresh and overscroll */
+    body {
+      overscroll-behavior: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useCallback, useRef } = React;
+
+    const GAME_WIDTH = 800;
+    const GAME_HEIGHT = 500;
+    const PLAYER_WIDTH = 40;
+    const PLAYER_HEIGHT = 60;
+    const DUCKING_HEIGHT = 35;
+    const BULLET_SPEED = 12;
+    const ENEMY_BULLET_SPEED = 6;
+    const GRAVITY = 0.8;
+    const JUMP_FORCE = -15;
+    const MOVE_SPEED = 5;
+
+    const SovietShooter = () => {
+      const [gameState, setGameState] = useState('menu');
+      const [heroMode, setHeroMode] = useState(false);
+      const [player, setPlayer] = useState({
+        x: 100,
+        y: GAME_HEIGHT - 120,
+        velocityY: 0,
+        isJumping: false,
+        isDucking: false,
+        direction: 'right',
+        health: 100,
+        gunLevel: 1
+      });
+      const [bullets, setBullets] = useState([]);
+      const [enemyBullets, setEnemyBullets] = useState([]);
+      const [enemies, setEnemies] = useState([]);
+      const [stars, setStars] = useState([]);
+      const [score, setScore] = useState(0);
+      const [starsCollected, setStarsCollected] = useState(0);
+      const [cameraX, setCameraX] = useState(0);
+      const [level, setLevel] = useState(1);
+      const [nukeAvailable, setNukeAvailable] = useState(true);
+      const [nukeAnimation, setNukeAnimation] = useState(false);
+      const [levelTransition, setLevelTransition] = useState(false);
+      const MAX_LEVEL = 10;
+      
+      const keysPressed = useRef({});
+      const gameLoopRef = useRef();
+      const lastShotTime = useRef(0);
+      const lastJumpTime = useRef(0);
+      const [isMobile, setIsMobile] = useState(false);
+
+      useEffect(() => {
+        const checkMobile = () => {
+          setIsMobile('ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 900);
+        };
+        checkMobile();
+        window.addEventListener('resize', checkMobile);
+        return () => window.removeEventListener('resize', checkMobile);
+      }, []);
+
+      const spawnEnemies = useCallback(() => {
+        const newEnemies = [];
+        const basePositions = [
+          { x: 400, y: GAME_HEIGHT - 120, platform: 'ground' },
+          { x: 600, y: GAME_HEIGHT - 200, platform: 'elevated' },
+          { x: 850, y: GAME_HEIGHT - 120, platform: 'ground' },
+          { x: 1000, y: GAME_HEIGHT - 280, platform: 'high' },
+          { x: 1200, y: GAME_HEIGHT - 120, platform: 'ground' },
+          { x: 1400, y: GAME_HEIGHT - 180, platform: 'elevated' },
+          { x: 1600, y: GAME_HEIGHT - 250, platform: 'high' },
+          { x: 1800, y: GAME_HEIGHT - 120, platform: 'ground' },
+          { x: 2000, y: GAME_HEIGHT - 300, platform: 'roof' },
+          { x: 2200, y: GAME_HEIGHT - 120, platform: 'ground' },
+        ];
+        
+        // Add more enemies based on level
+        const extraEnemies = [
+          { x: 500, y: GAME_HEIGHT - 250, platform: 'high' },
+          { x: 900, y: GAME_HEIGHT - 180, platform: 'elevated' },
+          { x: 1300, y: GAME_HEIGHT - 300, platform: 'roof' },
+          { x: 1700, y: GAME_HEIGHT - 120, platform: 'ground' },
+          { x: 2100, y: GAME_HEIGHT - 200, platform: 'elevated' },
+        ];
+        
+        // Base enemies + extra enemies based on level
+        const numExtraEnemies = Math.min(extraEnemies.length, Math.floor(level / 2));
+        const positions = [...basePositions, ...extraEnemies.slice(0, numExtraEnemies)];
+        
+        positions.forEach((pos, i) => {
+          newEnemies.push({
+            id: i,
+            x: pos.x + (level - 1) * 50, // Spread enemies further each level
+            y: pos.y,
+            health: 30 + level * 15,
+            maxHealth: 30 + level * 15,
+            lastShot: 0,
+            shootCooldown: Math.max(800, 2000 - level * 120),
+            alertRange: 350 + level * 25,
+            isAlert: false,
+            platform: pos.platform
+          });
+        });
+        setEnemies(newEnemies);
+      }, [level]);
+
+      const spawnStars = useCallback(() => {
+        const newStars = [];
+        const baseStarPositions = [
+          { x: 300, y: GAME_HEIGHT - 200 },
+          { x: 550, y: GAME_HEIGHT - 280 },
+          { x: 800, y: GAME_HEIGHT - 150 },
+          { x: 1100, y: GAME_HEIGHT - 320 },
+          { x: 1350, y: GAME_HEIGHT - 200 },
+          { x: 1550, y: GAME_HEIGHT - 280 },
+          { x: 1750, y: GAME_HEIGHT - 180 },
+          { x: 1950, y: GAME_HEIGHT - 350 },
+          { x: 2150, y: GAME_HEIGHT - 220 },
+        ];
+        
+        // Extra stars for higher levels
+        const extraStars = [
+          { x: 450, y: GAME_HEIGHT - 300 },
+          { x: 950, y: GAME_HEIGHT - 250 },
+          { x: 1250, y: GAME_HEIGHT - 350 },
+          { x: 1650, y: GAME_HEIGHT - 320 },
+          { x: 2050, y: GAME_HEIGHT - 280 },
+        ];
+        
+        const numExtraStars = Math.min(extraStars.length, Math.floor(level / 2));
+        const starPositions = [...baseStarPositions, ...extraStars.slice(0, numExtraStars)];
+        
+        starPositions.forEach((pos, i) => {
+          newStars.push({
+            id: i,
+            x: pos.x + (level - 1) * 30,
+            y: pos.y,
+            collected: false,
+            rotation: 0
+          });
+        });
+        setStars(newStars);
+      }, [level]);
+
+      const startGame = () => {
+        setGameState('playing');
+        setLevel(1);
+        setNukeAvailable(true);
+        setNukeAnimation(false);
+        setLevelTransition(false);
+        setPlayer({
+          x: 100,
+          y: GAME_HEIGHT - 120,
+          velocityY: 0,
+          isJumping: false,
+          isDucking: false,
+          direction: 'right',
+          health: 100,
+          gunLevel: 1
+        });
+        setBullets([]);
+        setEnemyBullets([]);
+        setScore(0);
+        setStarsCollected(0);
+        setCameraX(0);
+        spawnEnemies();
+        spawnStars();
+      };
+
+      const advanceLevel = useCallback(() => {
+        if (level >= MAX_LEVEL) {
+          setGameState('victory');
+          return;
+        }
+        
+        setLevelTransition(true);
+        setTimeout(() => {
+          setLevel(prev => prev + 1);
+          setPlayer(prev => ({
+            ...prev,
+            x: 100,
+            y: GAME_HEIGHT - 120,
+            velocityY: 0,
+            isJumping: false,
+            isDucking: false,
+            direction: 'right',
+            health: Math.min(100, prev.health + 20) // Heal 20% between levels
+          }));
+          setBullets([]);
+          setEnemyBullets([]);
+          setCameraX(0);
+          setLevelTransition(false);
+        }, 2000);
+      }, [level]);
+
+      // Spawn enemies and stars when level changes
+      useEffect(() => {
+        if (gameState === 'playing' && !levelTransition) {
+          spawnEnemies();
+          spawnStars();
+        }
+      }, [level, gameState, levelTransition, spawnEnemies, spawnStars]);
+
+      const useNuke = useCallback(() => {
+        if (!nukeAvailable || gameState !== 'playing') return;
+        
+        setNukeAvailable(false);
+        setNukeAnimation(true);
+        
+        // Kill all enemies
+        setEnemies(prev => prev.map(enemy => ({ ...enemy, health: 0 })));
+        setScore(prev => prev + enemies.filter(e => e.health > 0).length * 50); // Bonus for nuke kills
+        
+        // Reduce player health by 90%
+        setPlayer(prev => {
+          const newHealth = Math.floor(prev.health * 0.1);
+          if (newHealth <= 0) {
+            setTimeout(() => setGameState('gameover'), 1500);
+            return { ...prev, health: 0 };
+          }
+          return { ...prev, health: newHealth };
+        });
+        
+        // Clear enemy bullets
+        setEnemyBullets([]);
+        
+        setTimeout(() => setNukeAnimation(false), 1500);
+      }, [nukeAvailable, gameState, enemies]);
+
+      const shoot = useCallback(() => {
+        const now = Date.now();
+        const cooldown = Math.max(50, 400 - player.gunLevel * 30);
+        
+        if (now - lastShotTime.current < cooldown) return;
+        lastShotTime.current = now;
+        
+        const bulletY = player.isDucking ? player.y + 15 : player.y + 20;
+        const bulletX = player.direction === 'right' ? player.x + PLAYER_WIDTH : player.x;
+        
+        const newBullets = [{
+          id: Date.now(),
+          x: bulletX,
+          y: bulletY,
+          direction: player.direction,
+          damage: 10 + player.gunLevel * 8
+        }];
+        
+        // Add more bullet streams as gun level increases
+        if (player.gunLevel >= 3) {
+          newBullets.push({
+            id: Date.now() + 1,
+            x: bulletX,
+            y: bulletY - 15,
+            direction: player.direction,
+            damage: 10 + player.gunLevel * 8
+          });
+        }
+        
+        if (player.gunLevel >= 5) {
+          newBullets.push({
+            id: Date.now() + 2,
+            x: bulletX,
+            y: bulletY + 15,
+            direction: player.direction,
+            damage: 10 + player.gunLevel * 8
+          });
+        }
+        
+        if (player.gunLevel >= 8) {
+          newBullets.push({
+            id: Date.now() + 3,
+            x: bulletX,
+            y: bulletY - 30,
+            direction: player.direction,
+            damage: 10 + player.gunLevel * 8
+          });
+        }
+        
+        if (player.gunLevel >= 12) {
+          newBullets.push({
+            id: Date.now() + 4,
+            x: bulletX,
+            y: bulletY + 30,
+            direction: player.direction,
+            damage: 10 + player.gunLevel * 8
+          });
+        }
+        
+        if (player.gunLevel >= 16) {
+          newBullets.push({
+            id: Date.now() + 5,
+            x: bulletX,
+            y: bulletY - 45,
+            direction: player.direction,
+            damage: 10 + player.gunLevel * 8
+          });
+          newBullets.push({
+            id: Date.now() + 6,
+            x: bulletX,
+            y: bulletY + 45,
+            direction: player.direction,
+            damage: 10 + player.gunLevel * 8
+          });
+        }
+        
+        setBullets(prev => [...prev, ...newBullets]);
+      }, [player]);
+
+      const handleTouchJump = useCallback(() => {
+        if (gameState !== 'playing') return;
+        const now = Date.now();
+        if (now - lastJumpTime.current > 100) {
+          lastJumpTime.current = now;
+          setPlayer(prev => ({
+            ...prev,
+            velocityY: JUMP_FORCE,
+            isJumping: true
+          }));
+        }
+      }, [gameState]);
+
+      const handleTouchShoot = useCallback(() => {
+        if (gameState !== 'playing') return;
+        shoot();
+      }, [gameState, shoot]);
+
+      const handleTouchStart = (direction) => {
+        keysPressed.current[direction] = true;
+      };
+
+      const handleTouchEnd = (direction) => {
+        keysPressed.current[direction] = false;
+      };
+
+      useEffect(() => {
+        const handleKeyDown = (e) => {
+          keysPressed.current[e.code] = true;
+          if (e.code === 'Space' && gameState === 'playing') {
+            e.preventDefault();
+            shoot();
+          }
+          if ((e.code === 'ArrowUp' || e.code === 'KeyW') && gameState === 'playing') {
+            e.preventDefault();
+            const now = Date.now();
+            if (now - lastJumpTime.current > 100) {
+              lastJumpTime.current = now;
+              setPlayer(prev => ({
+                ...prev,
+                velocityY: JUMP_FORCE,
+                isJumping: true
+              }));
+            }
+          }
+          // Nuke with N key
+          if (e.code === 'KeyN' && gameState === 'playing') {
+            e.preventDefault();
+            useNuke();
+          }
+        };
+        
+        const handleKeyUp = (e) => {
+          keysPressed.current[e.code] = false;
+        };
+        
+        window.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('keyup', handleKeyUp);
+        
+        return () => {
+          window.removeEventListener('keydown', handleKeyDown);
+          window.removeEventListener('keyup', handleKeyUp);
+        };
+      }, [gameState, shoot, useNuke]);
+
+      useEffect(() => {
+        if (gameState !== 'playing') return;
+        
+        const gameLoop = () => {
+          setPlayer(prev => {
+            let newX = prev.x;
+            let newY = prev.y;
+            let newVelocityY = prev.velocityY;
+            let newIsJumping = prev.isJumping;
+            let newIsDucking = false;
+            let newDirection = prev.direction;
+            
+            if (keysPressed.current['ArrowLeft'] || keysPressed.current['KeyA']) {
+              newX = Math.max(50, prev.x - MOVE_SPEED);
+              newDirection = 'left';
+            }
+            if (keysPressed.current['ArrowRight'] || keysPressed.current['KeyD']) {
+              newX = Math.min(2400, prev.x + MOVE_SPEED);
+              newDirection = 'right';
+            }
+            if (keysPressed.current['ArrowDown'] || keysPressed.current['KeyS']) {
+              newIsDucking = true;
+            }
+            
+            newVelocityY += GRAVITY;
+            newY += newVelocityY;
+            
+            if (newY < 20) {
+              newY = 20;
+              newVelocityY = 0;
+            }
+            
+            const groundY = GAME_HEIGHT - 120;
+            if (newY >= groundY) {
+              newY = groundY;
+              newVelocityY = 0;
+              newIsJumping = false;
+            }
+            
+            return {
+              ...prev,
+              x: newX,
+              y: newY,
+              velocityY: newVelocityY,
+              isJumping: newIsJumping,
+              isDucking: newIsDucking,
+              direction: newDirection
+            };
+          });
+          
+          setCameraX(prev => {
+            const targetCameraX = Math.max(0, Math.min(1700, player.x - 200));
+            return prev + (targetCameraX - prev) * 0.1;
+          });
+          
+          setBullets(prev => {
+            return prev
+              .map(bullet => ({
+                ...bullet,
+                x: bullet.x + (bullet.direction === 'right' ? BULLET_SPEED : -BULLET_SPEED)
+              }))
+              .filter(bullet => bullet.x > cameraX - 50 && bullet.x < cameraX + GAME_WIDTH + 50);
+          });
+          
+          setEnemyBullets(prev => {
+            return prev
+              .map(bullet => ({
+                ...bullet,
+                x: bullet.x + bullet.velocityX,
+                y: bullet.y + (bullet.velocityY || 0)
+              }))
+              .filter(bullet => bullet.x > cameraX - 50 && bullet.x < cameraX + GAME_WIDTH + 50);
+          });
+          
+          const now = Date.now();
+          setEnemies(prev => {
+            return prev.map(enemy => {
+              const distanceToPlayer = Math.abs(enemy.x - player.x);
+              const isAlert = distanceToPlayer < enemy.alertRange;
+              
+              if (isAlert && now - enemy.lastShot > enemy.shootCooldown && enemy.health > 0) {
+                const angle = Math.atan2(player.y + 30 - enemy.y - 30, player.x - enemy.x);
+                setEnemyBullets(prevBullets => [...prevBullets, {
+                  id: now + enemy.id,
+                  x: enemy.x + (player.x > enemy.x ? 30 : 0),
+                  y: enemy.y + 25,
+                  velocityX: Math.cos(angle) * ENEMY_BULLET_SPEED,
+                  velocityY: Math.sin(angle) * ENEMY_BULLET_SPEED
+                }]);
+                return { ...enemy, lastShot: now, isAlert };
+              }
+              return { ...enemy, isAlert };
+            });
+          });
+          
+          setBullets(prevBullets => {
+            let bulletsToRemove = new Set();
+            
+            setEnemies(prevEnemies => {
+              return prevEnemies.map(enemy => {
+                if (enemy.health <= 0) return enemy;
+                
+                for (const bullet of prevBullets) {
+                  if (bulletsToRemove.has(bullet.id)) continue;
+                  
+                  if (
+                    bullet.x > enemy.x &&
+                    bullet.x < enemy.x + 40 &&
+                    bullet.y > enemy.y &&
+                    bullet.y < enemy.y + 60
+                  ) {
+                    bulletsToRemove.add(bullet.id);
+                    const newHealth = enemy.health - bullet.damage;
+                    if (newHealth <= 0) {
+                      setScore(s => s + 100);
+                    }
+                    return { ...enemy, health: newHealth };
+                  }
+                }
+                return enemy;
+              });
+            });
+            
+            return prevBullets.filter(b => !bulletsToRemove.has(b.id));
+          });
+          
+          if (!heroMode) {
+            setEnemyBullets(prevEnemyBullets => {
+              const playerHeight = player.isDucking ? DUCKING_HEIGHT : PLAYER_HEIGHT;
+              let bulletsToRemove = new Set();
+              
+              for (const bullet of prevEnemyBullets) {
+                if (
+                  bullet.x > player.x &&
+                  bullet.x < player.x + PLAYER_WIDTH &&
+                  bullet.y > player.y &&
+                  bullet.y < player.y + playerHeight
+                ) {
+                  bulletsToRemove.add(bullet.id);
+                  setPlayer(p => {
+                    const newHealth = p.health - 15;
+                    if (newHealth <= 0) {
+                      setGameState('gameover');
+                    }
+                    return { ...p, health: Math.max(0, newHealth) };
+                  });
+                  // Lose points when hit
+                  setScore(prev => Math.max(0, prev - 25));
+                }
+              }
+              
+              return prevEnemyBullets.filter(b => !bulletsToRemove.has(b.id));
+            });
+          }
+          
+          setStars(prevStars => {
+            return prevStars.map(star => {
+              if (star.collected) return star;
+              
+              const distX = Math.abs(star.x - (player.x + PLAYER_WIDTH / 2));
+              const distY = Math.abs(star.y - (player.y + PLAYER_HEIGHT / 2));
+              
+              if (distX < 35 && distY < 35) {
+                setStarsCollected(s => s + 1);
+                setPlayer(p => ({ ...p, gunLevel: p.gunLevel + 1 }));
+                setScore(s => s + 50);
+                return { ...star, collected: true };
+              }
+              
+              return { ...star, rotation: star.rotation + 2 };
+            });
+          });
+          
+          const allEnemiesDead = enemies.every(e => e.health <= 0);
+          const allStarsCollected = stars.every(s => s.collected);
+          if (allEnemiesDead && allStarsCollected && enemies.length > 0 && !levelTransition) {
+            advanceLevel();
+          }
+          
+          gameLoopRef.current = requestAnimationFrame(gameLoop);
+        };
+        
+        gameLoopRef.current = requestAnimationFrame(gameLoop);
+        
+        return () => {
+          if (gameLoopRef.current) {
+            cancelAnimationFrame(gameLoopRef.current);
+          }
+        };
+      }, [gameState, player.x, player.y, player.isDucking, cameraX, heroMode, enemies, stars, advanceLevel, levelTransition]);
+
+      const SovietStar = ({ x, y, rotation, size = 30 }) => (
+        <g transform={`translate(${x}, ${y}) rotate(${rotation})`}>
+          <polygon
+            points="0,-15 4,-5 15,-5 6,2 9,13 0,7 -9,13 -6,2 -15,-5 -4,-5"
+            fill="#FFD700"
+            stroke="#B8860B"
+            strokeWidth="1"
+            transform={`scale(${size / 30})`}
+          />
+          <circle cx="0" cy="0" r={size / 4} fill="#CC0000" />
+        </g>
+      );
+
+      const Player = ({ x, y, isDucking, direction }) => {
+        const height = isDucking ? DUCKING_HEIGHT : PLAYER_HEIGHT;
+        const flip = direction === 'left' ? -1 : 1;
+        
+        return (
+          <g transform={`translate(${x - cameraX}, ${y})`}>
+            <rect x="5" y={isDucking ? 15 : 0} width="30" height={height - 15} fill="#1a1a1a" rx="3" />
+            <rect x="8" y={isDucking ? 18 : 3} width="24" height="20" fill="#2d2d2d" />
+            <rect x="10" y={isDucking ? 20 : 5} width="8" height="4" fill="#CC0000" />
+            <rect x="22" y={isDucking ? 20 : 5} width="8" height="4" fill="#CC0000" />
+            <circle cx="20" cy={isDucking ? 8 : -8} r="12" fill="#E8BEAC" />
+            <rect x="8" y={isDucking ? -5 : -22} width="24" height="15" fill="#006400" />
+            <polygon points="8,-7 20,-15 32,-7" fill="#006400" transform={`translate(0, ${isDucking ? 17 : 0})`} />
+            <circle cx="20" cy={isDucking ? -2 : -19} r="4" fill="#FFD700" />
+            <g transform={`translate(${flip === 1 ? 30 : -15}, ${isDucking ? 25 : 20}) scale(${flip}, 1)`}>
+              <rect x="0" y="0" width="25" height="6" fill="#4a3728" />
+              <rect x="20" y="-2" width="8" height="10" fill="#333" />
+              <rect x="5" y="6" width="8" height="8" fill="#333" rx="1" />
+            </g>
+            {heroMode && (
+              <circle cx="20" cy={isDucking ? 20 : 15} r="35" fill="none" stroke="#FFD700" strokeWidth="2" opacity="0.5">
+                <animate attributeName="r" values="30;40;30" dur="1s" repeatCount="indefinite" />
+                <animate attributeName="opacity" values="0.5;0.2;0.5" dur="1s" repeatCount="indefinite" />
+              </circle>
+            )}
+          </g>
+        );
+      };
+
+      const Enemy = ({ enemy }) => {
+        if (enemy.health <= 0) return null;
+        
+        return (
+          <g transform={`translate(${enemy.x - cameraX}, ${enemy.y})`}>
+            <rect x="5" y="0" width="30" height="45" fill="#2F4F2F" rx="3" />
+            <circle cx="20" cy="-8" r="12" fill="#E8BEAC" />
+            <rect x="8" y="-22" width="24" height="12" fill="#4a4a4a" />
+            <g transform={`translate(${player.x > enemy.x ? 30 : -15}, 20) scale(${player.x > enemy.x ? 1 : -1}, 1)`}>
+              <rect x="0" y="0" width="20" height="5" fill="#333" />
+            </g>
+            {enemy.isAlert && (
+              <text x="20" y="-35" textAnchor="middle" fill="#FF0000" fontSize="16" fontWeight="bold">!</text>
+            )}
+            <rect x="5" y="50" width="30" height="4" fill="#333" rx="2" />
+            <rect x="5" y="50" width={30 * (enemy.health / enemy.maxHealth)} height="4" fill="#CC0000" rx="2" />
+          </g>
+        );
+      };
+
+      const Background = () => (
+        <g>
+          <rect x="0" y="0" width={GAME_WIDTH} height={GAME_HEIGHT} fill="#1a0a0a" />
+          <rect x="0" y={GAME_HEIGHT - 60} width={GAME_WIDTH} height="60" fill="#2d1a1a" />
+          {[...Array(20)].map((_, i) => (
+            <rect
+              key={i}
+              x={(i * 150 - cameraX % 150)}
+              y={GAME_HEIGHT - 60}
+              width="2"
+              height="60"
+              fill="#3d2a2a"
+            />
+          ))}
+          {[...Array(5)].map((_, i) => (
+            <g key={i} transform={`translate(${i * 400 - cameraX * 0.3 % 400}, 50)`}>
+              <rect x="0" y="0" width="120" height="200" fill="#2d1a1a" />
+              {[...Array(8)].map((_, j) => (
+                <rect
+                  key={j}
+                  x={10 + (j % 4) * 25}
+                  y={10 + Math.floor(j / 4) * 80}
+                  width="20"
+                  height="30"
+                  fill={Math.random() > 0.5 ? "#3d3d1a" : "#1a1a1a"}
+                />
+              ))}
+            </g>
+          ))}
+          
+          {/* Lenin Mural */}
+          <g transform={`translate(${600 - cameraX * 0.15}, 30)`} opacity="0.4">
+            {/* Mural Frame */}
+            <rect x="-10" y="-10" width="170" height="220" fill="#8B0000" stroke="#FFD700" strokeWidth="4" />
+            {/* Background of portrait */}
+            <rect x="0" y="0" width="150" height="200" fill="#CC0000" />
+            {/* Rays behind Lenin */}
+            {[...Array(12)].map((_, i) => (
+              <line 
+                key={i}
+                x1="75" y1="80"
+                x2={75 + Math.cos(i * Math.PI / 6) * 100}
+                y2={80 + Math.sin(i * Math.PI / 6) * 100}
+                stroke="#FFD700"
+                strokeWidth="3"
+                opacity="0.3"
+              />
+            ))}
+            {/* Lenin's silhouette - head */}
+            <ellipse cx="75" cy="60" rx="35" ry="40" fill="#1a0a0a" />
+            {/* Bald head top */}
+            <ellipse cx="75" cy="45" rx="30" ry="25" fill="#D4A574" />
+            {/* Face */}
+            <ellipse cx="75" cy="65" rx="28" ry="30" fill="#D4A574" />
+            {/* Beard */}
+            <path d="M50,75 Q55,110 75,115 Q95,110 100,75 Q95,95 75,100 Q55,95 50,75" fill="#4a3728" />
+            {/* Goatee */}
+            <ellipse cx="75" cy="95" rx="12" ry="15" fill="#3d2a1a" />
+            {/* Mustache */}
+            <path d="M60,78 Q75,85 90,78 Q85,82 75,83 Q65,82 60,78" fill="#3d2a1a" />
+            {/* Eyes */}
+            <ellipse cx="65" cy="58" rx="5" ry="3" fill="#1a1a1a" />
+            <ellipse cx="85" cy="58" rx="5" ry="3" fill="#1a1a1a" />
+            {/* Eyebrows */}
+            <path d="M58,52 Q65,50 72,53" stroke="#3d2a1a" strokeWidth="2" fill="none" />
+            <path d="M78,53 Q85,50 92,52" stroke="#3d2a1a" strokeWidth="2" fill="none" />
+            {/* Nose */}
+            <path d="M75,58 L73,70 L77,70 Z" fill="#C49A6C" />
+            {/* Suit/shoulders */}
+            <path d="M30,120 Q40,100 75,105 Q110,100 120,120 L120,200 L30,200 Z" fill="#1a1a1a" />
+            {/* Collar */}
+            <path d="M55,105 L75,130 L95,105" stroke="#FFF" strokeWidth="2" fill="none" />
+            {/* Tie */}
+            <path d="M72,115 L75,150 L78,115 Z" fill="#CC0000" />
+            {/* Text banner */}
+            <rect x="5" y="170" width="140" height="25" fill="#1a0a0a" />
+            <text x="75" y="188" textAnchor="middle" fill="#FFD700" fontSize="11" fontFamily="monospace" fontWeight="bold">
+              FORWARD TO VICTORY!
+            </text>
+          </g>
+          
+          {/* Second Lenin Mural further in level */}
+          <g transform={`translate(${1800 - cameraX * 0.15}, 50)`} opacity="0.35">
+            <rect x="-8" y="-8" width="136" height="176" fill="#8B0000" stroke="#FFD700" strokeWidth="3" />
+            <rect x="0" y="0" width="120" height="160" fill="#CC0000" />
+            {/* Simplified Lenin profile */}
+            <ellipse cx="60" cy="50" rx="28" ry="32" fill="#D4A574" />
+            <ellipse cx="60" cy="38" rx="24" ry="20" fill="#D4A574" />
+            <path d="M38,60 Q42,90 60,95 Q78,90 82,60 Q75,78 60,80 Q45,78 38,60" fill="#4a3728" />
+            <ellipse cx="60" cy="78" rx="10" ry="12" fill="#3d2a1a" />
+            <path d="M48,63 Q60,70 72,63 Q68,66 60,67 Q52,66 48,63" fill="#3d2a1a" />
+            <ellipse cx="52" cy="48" rx="4" ry="2.5" fill="#1a1a1a" />
+            <ellipse cx="68" cy="48" rx="4" ry="2.5" fill="#1a1a1a" />
+            <path d="M25,100 Q35,85 60,88 Q85,85 95,100 L95,160 L25,160 Z" fill="#1a1a1a" />
+            <rect x="10" y="138" width="100" height="18" fill="#1a0a0a" />
+            <text x="60" y="152" textAnchor="middle" fill="#FFD700" fontSize="9" fontFamily="monospace" fontWeight="bold">
+              LENIN LIVES!
+            </text>
+          </g>
+          
+          <g transform={`translate(${300 - cameraX * 0.2}, 20)`} opacity="0.3">
+            <polygon points="0,50 40,0 80,50" fill="#CC0000" />
+            <rect x="30" y="50" width="20" height="60" fill="#CC0000" />
+          </g>
+          {[...Array(8)].map((_, i) => (
+            <g key={i} transform={`translate(${i * 300 - cameraX * 0.5 % 300 + 100}, ${100 + i * 20})`} opacity="0.15">
+              <polygon
+                points="0,-20 5,-7 19,-7 8,2 12,18 0,9 -12,18 -8,2 -19,-7 -5,-7"
+                fill="#FFD700"
+              />
+            </g>
+          ))}
+        </g>
+      );
+
+      const HUD = () => (
+        <g>
+          <rect x="10" y="10" width="150" height="25" fill="#1a1a1a" stroke="#CC0000" strokeWidth="2" rx="3" />
+          <rect x="12" y="12" width={146 * (player.health / 100)} height="21" fill="#CC0000" rx="2" />
+          <text x="85" y="28" textAnchor="middle" fill="#FFD700" fontSize="14" fontFamily="monospace">
+            {player.health}%
+          </text>
+          <g transform="translate(10, 45)">
+            <SovietStar x={15} y={15} rotation={0} size={20} />
+            <text x="35" y="20" fill="#FFD700" fontSize="16" fontFamily="monospace">
+              x{starsCollected}
+            </text>
+          </g>
+          <text x="10" y="90" fill="#FFD700" fontSize="14" fontFamily="monospace">
+            GUN LVL: {player.gunLevel}
+          </text>
+          <text x="10" y="110" fill="#FFD700" fontSize="14" fontFamily="monospace">
+            SCORE: {score}
+          </text>
+          <text x="10" y="130" fill="#CC0000" fontSize="14" fontFamily="monospace" fontWeight="bold">
+            LEVEL: {level}/{MAX_LEVEL}
+          </text>
+          {heroMode && (
+            <text x={GAME_WIDTH / 2} y="30" textAnchor="middle" fill="#FFD700" fontSize="18" fontFamily="monospace">
+              ★ HERO MODE ★
+            </text>
+          )}
+          {/* Nuke Button */}
+          <g transform={`translate(${GAME_WIDTH - 100}, 10)`}>
+            <rect 
+              x="0" y="0" width="90" height="40" 
+              fill={nukeAvailable ? "#8B0000" : "#333"} 
+              stroke={nukeAvailable ? "#FF4500" : "#555"} 
+              strokeWidth="2" 
+              rx="5"
+              style={{ cursor: nukeAvailable ? 'pointer' : 'not-allowed' }}
+              onClick={(e) => { e.stopPropagation(); if(nukeAvailable) useNuke(); }}
+              onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); if(nukeAvailable) useNuke(); }}
+            />
+            <text x="45" y="18" textAnchor="middle" fill={nukeAvailable ? "#FFD700" : "#666"} fontSize="10" fontFamily="monospace" style={{pointerEvents: 'none'}}>
+              ☢ NUKE ☢
+            </text>
+            <text x="45" y="32" textAnchor="middle" fill={nukeAvailable ? "#FF4500" : "#555"} fontSize="9" fontFamily="monospace" style={{pointerEvents: 'none'}}>
+              {nukeAvailable ? "READY [N]" : "USED"}
+            </text>
+          </g>
+        </g>
+      );
+
+      const Menu = () => (
+        <g>
+          <rect x="0" y="0" width={GAME_WIDTH} height={GAME_HEIGHT} fill="#1a0a0a" />
+          <g transform={`translate(${GAME_WIDTH / 2}, 80)`}>
+            <polygon
+              points="0,-60 15,-20 60,-20 25,10 38,55 0,28 -38,55 -25,10 -60,-20 -15,-20"
+              fill="#CC0000"
+              stroke="#FFD700"
+              strokeWidth="3"
+            />
+            <circle cx="0" cy="0" r="25" fill="#FFD700" />
+            <text x="0" y="8" textAnchor="middle" fill="#CC0000" fontSize="20" fontWeight="bold">☭</text>
+          </g>
+          <text x={GAME_WIDTH / 2} y="180" textAnchor="middle" fill="#CC0000" fontSize="36" fontFamily="'Courier New', monospace" fontWeight="bold">
+            SOVIET STRIKE
+          </text>
+          <text x={GAME_WIDTH / 2} y="210" textAnchor="middle" fill="#FFD700" fontSize="14" fontFamily="monospace">
+            10 LEVELS OF GLORY FOR THE MOTHERLAND
+          </text>
+          <g transform={`translate(${GAME_WIDTH / 2 - 100}, 250)`}>
+            <rect
+              x="0" y="0" width="200" height="50"
+              fill={heroMode ? "#006400" : "#1a1a1a"}
+              stroke="#FFD700"
+              strokeWidth="2"
+              rx="5"
+              style={{ cursor: 'pointer' }}
+              onClick={() => setHeroMode(!heroMode)}
+            />
+            <text x="100" y="32" textAnchor="middle" fill="#FFD700" fontSize="16" fontFamily="monospace">
+              HERO MODE: {heroMode ? "ON" : "OFF"}
+            </text>
+          </g>
+          <g transform={`translate(${GAME_WIDTH / 2 - 100}, 320)`}>
+            <rect
+              x="0" y="0" width="200" height="50"
+              fill="#CC0000"
+              stroke="#FFD700"
+              strokeWidth="2"
+              rx="5"
+              style={{ cursor: 'pointer' }}
+              onClick={startGame}
+            />
+            <text x="100" y="32" textAnchor="middle" fill="#FFD700" fontSize="20" fontFamily="monospace" fontWeight="bold">
+              START MISSION
+            </text>
+          </g>
+          <text x={GAME_WIDTH / 2} y="420" textAnchor="middle" fill="#888" fontSize="12" fontFamily="monospace">
+            WASD/Arrows: Move | W/UP: Fly | SPACE: Fire | N: NUKE
+          </text>
+          <text x={GAME_WIDTH / 2} y="440" textAnchor="middle" fill="#888" fontSize="12" fontFamily="monospace">
+            COLLECT ★ TO UPGRADE | ☢ NUKE: ONE USE, -90% HEALTH
+          </text>
+          <text x={GAME_WIDTH / 2} y="475" textAnchor="middle" fill="#666" fontSize="11" fontFamily="monospace">
+            Designed by <tspan fill="#FFD700">Shreyash</tspan>
+          </text>
+        </g>
+      );
+
+      const GameOver = () => (
+        <g>
+          <rect x="0" y="0" width={GAME_WIDTH} height={GAME_HEIGHT} fill="rgba(0,0,0,0.9)" />
+          <text x={GAME_WIDTH / 2} y="120" textAnchor="middle" fill="#CC0000" fontSize="48" fontFamily="monospace" fontWeight="bold">
+            MISSION FAILED
+          </text>
+          <text x={GAME_WIDTH / 2} y="180" textAnchor="middle" fill="#888" fontSize="18" fontFamily="monospace">
+            REACHED LEVEL: {level}/{MAX_LEVEL}
+          </text>
+          <text x={GAME_WIDTH / 2} y="220" textAnchor="middle" fill="#FFD700" fontSize="24" fontFamily="monospace">
+            FINAL SCORE: {score}
+          </text>
+          <text x={GAME_WIDTH / 2} y="260" textAnchor="middle" fill="#FFD700" fontSize="18" fontFamily="monospace">
+            STARS COLLECTED: {starsCollected}
+          </text>
+          <g transform={`translate(${GAME_WIDTH / 2 - 100}, 300)`}>
+            <rect
+              x="0" y="0" width="200" height="50"
+              fill="#CC0000"
+              stroke="#FFD700"
+              strokeWidth="2"
+              rx="5"
+              style={{ cursor: 'pointer' }}
+              onClick={() => setGameState('menu')}
+            />
+            <text x="100" y="32" textAnchor="middle" fill="#FFD700" fontSize="18" fontFamily="monospace">
+              RETURN TO BASE
+            </text>
+          </g>
+        </g>
+      );
+
+      const Victory = () => (
+        <g>
+          <rect x="0" y="0" width={GAME_WIDTH} height={GAME_HEIGHT} fill="rgba(0,0,0,0.9)" />
+          <g transform={`translate(${GAME_WIDTH / 2}, 80)`}>
+            <polygon
+              points="0,-50 12,-17 50,-17 20,8 32,45 0,23 -32,45 -20,8 -50,-17 -12,-17"
+              fill="#FFD700"
+              stroke="#CC0000"
+              strokeWidth="3"
+            >
+              <animateTransform attributeName="transform" type="rotate" values="0;360" dur="4s" repeatCount="indefinite" />
+            </polygon>
+          </g>
+          <text x={GAME_WIDTH / 2} y="180" textAnchor="middle" fill="#FFD700" fontSize="48" fontFamily="monospace" fontWeight="bold">
+            VICTORY!
+          </text>
+          <text x={GAME_WIDTH / 2} y="220" textAnchor="middle" fill="#CC0000" fontSize="20" fontFamily="monospace">
+            ALL 10 LEVELS CONQUERED!
+          </text>
+          <text x={GAME_WIDTH / 2} y="250" textAnchor="middle" fill="#CC0000" fontSize="18" fontFamily="monospace">
+            GLORY TO THE MOTHERLAND!
+          </text>
+          <text x={GAME_WIDTH / 2} y="295" textAnchor="middle" fill="#FFD700" fontSize="24" fontFamily="monospace">
+            FINAL SCORE: {score}
+          </text>
+          <text x={GAME_WIDTH / 2} y="330" textAnchor="middle" fill="#FFD700" fontSize="18" fontFamily="monospace">
+            TOTAL STARS: {starsCollected}
+          </text>
+          <g transform={`translate(${GAME_WIDTH / 2 - 100}, 360)`}>
+            <rect
+              x="0" y="0" width="200" height="50"
+              fill="#CC0000"
+              stroke="#FFD700"
+              strokeWidth="2"
+              rx="5"
+              style={{ cursor: 'pointer' }}
+              onClick={() => setGameState('menu')}
+            />
+            <text x="100" y="32" textAnchor="middle" fill="#FFD700" fontSize="18" fontFamily="monospace">
+              NEW CAMPAIGN
+            </text>
+          </g>
+        </g>
+      );
+
+      const TouchButton = ({ onTouchStart, onTouchEnd, children, className, style }) => (
+        <button
+          onTouchStart={(e) => { e.preventDefault(); onTouchStart && onTouchStart(); }}
+          onTouchEnd={(e) => { e.preventDefault(); onTouchEnd && onTouchEnd(); }}
+          onMouseDown={onTouchStart}
+          onMouseUp={onTouchEnd}
+          onMouseLeave={onTouchEnd}
+          className={`select-none touch-none ${className}`}
+          style={{
+            ...style,
+            WebkitTouchCallout: 'none',
+            WebkitUserSelect: 'none',
+            userSelect: 'none'
+          }}
+        >
+          {children}
+        </button>
+      );
+
+      return (
+        <div className="flex flex-col items-center justify-center min-h-screen bg-black p-2 md:p-4 overflow-hidden">
+          <svg
+            width={GAME_WIDTH}
+            height={GAME_HEIGHT}
+            viewBox={`0 0 ${GAME_WIDTH} ${GAME_HEIGHT}`}
+            style={{ 
+              border: '4px solid #CC0000', 
+              borderRadius: '4px', 
+              boxShadow: '0 0 30px rgba(204,0,0,0.5)',
+              maxWidth: '100%',
+              height: 'auto'
+            }}
+          >
+            {gameState === 'menu' && <Menu />}
+            
+            {gameState === 'playing' && (
+              <>
+                <Background />
+                
+                {stars.filter(s => !s.collected).map(star => (
+                  <g key={star.id} transform={`translate(${star.x - cameraX}, ${star.y})`}>
+                    <SovietStar x={0} y={0} rotation={star.rotation} size={30} />
+                  </g>
+                ))}
+                
+                {enemies.map(enemy => (
+                  <Enemy key={enemy.id} enemy={enemy} />
+                ))}
+                
+                <Player
+                  x={player.x}
+                  y={player.y}
+                  isDucking={player.isDucking}
+                  direction={player.direction}
+                />
+                
+                {bullets.map(bullet => (
+                  <g key={bullet.id}>
+                    <rect
+                      x={bullet.x - cameraX}
+                      y={bullet.y - Math.min(3, player.gunLevel * 0.3)}
+                      width={12 + Math.min(30, player.gunLevel * 3)}
+                      height={4 + Math.min(6, player.gunLevel * 0.5)}
+                      fill="#FFD700"
+                      rx="2"
+                    />
+                    <rect
+                      x={bullet.x - cameraX + 2}
+                      y={bullet.y + 1 - Math.min(2, player.gunLevel * 0.2)}
+                      width={8 + Math.min(20, player.gunLevel * 2)}
+                      height={2 + Math.min(3, player.gunLevel * 0.3)}
+                      fill="#FFF"
+                      rx="1"
+                    />
+                    {player.gunLevel >= 10 && (
+                      <circle
+                        cx={bullet.x - cameraX + 5}
+                        cy={bullet.y + 2}
+                        r={3 + player.gunLevel * 0.2}
+                        fill="#FF4500"
+                        opacity="0.6"
+                      />
+                    )}
+                  </g>
+                ))}
+                
+                {enemyBullets.map(bullet => (
+                  <circle
+                    key={bullet.id}
+                    cx={bullet.x - cameraX}
+                    cy={bullet.y}
+                    r={5}
+                    fill="#FF4444"
+                  />
+                ))}
+                
+                <HUD />
+                
+                {/* Nuke Animation Overlay */}
+                {nukeAnimation && (
+                  <g>
+                    <rect x="0" y="0" width={GAME_WIDTH} height={GAME_HEIGHT} fill="#FFF">
+                      <animate attributeName="opacity" values="1;0.8;1;0.5;0" dur="1.5s" fill="freeze" />
+                    </rect>
+                    <circle cx={GAME_WIDTH/2} cy={GAME_HEIGHT/2} r="20" fill="#FF4500">
+                      <animate attributeName="r" values="20;400" dur="1s" fill="freeze" />
+                      <animate attributeName="opacity" values="1;0" dur="1.5s" fill="freeze" />
+                    </circle>
+                    <text x={GAME_WIDTH/2} y={GAME_HEIGHT/2} textAnchor="middle" fill="#8B0000" fontSize="48" fontFamily="monospace" fontWeight="bold">
+                      ☢ NUCLEAR STRIKE ☢
+                      <animate attributeName="opacity" values="1;0" dur="1.5s" fill="freeze" />
+                    </text>
+                  </g>
+                )}
+                
+                {/* Level Transition Overlay */}
+                {levelTransition && (
+                  <g>
+                    <rect x="0" y="0" width={GAME_WIDTH} height={GAME_HEIGHT} fill="rgba(0,0,0,0.85)" />
+                    <text x={GAME_WIDTH/2} y={GAME_HEIGHT/2 - 40} textAnchor="middle" fill="#FFD700" fontSize="36" fontFamily="monospace" fontWeight="bold">
+                      LEVEL {level} COMPLETE!
+                    </text>
+                    <text x={GAME_WIDTH/2} y={GAME_HEIGHT/2 + 10} textAnchor="middle" fill="#CC0000" fontSize="28" fontFamily="monospace">
+                      ADVANCING TO LEVEL {level + 1}
+                    </text>
+                    <text x={GAME_WIDTH/2} y={GAME_HEIGHT/2 + 50} textAnchor="middle" fill="#888" fontSize="16" fontFamily="monospace">
+                      +20% Health Restored
+                    </text>
+                  </g>
+                )}
+              </>
+            )}
+            
+            {gameState === 'gameover' && <GameOver />}
+            {gameState === 'victory' && <Victory />}
+          </svg>
+          
+          {/* Mobile Touch Controls */}
+          {isMobile && gameState === 'playing' && (
+            <div className="w-full max-w-3xl mt-4 px-2">
+              <div className="flex justify-between items-end">
+                {/* Left side - Movement controls */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex justify-center">
+                    <TouchButton
+                      onTouchStart={handleTouchJump}
+                      className="w-16 h-16 bg-yellow-600 rounded-full flex items-center justify-center text-2xl font-bold text-black border-4 border-yellow-400 active:bg-yellow-500 shadow-lg"
+                    >
+                      ↑
+                    </TouchButton>
+                  </div>
+                  <div className="flex gap-2">
+                    <TouchButton
+                      onTouchStart={() => handleTouchStart('ArrowLeft')}
+                      onTouchEnd={() => handleTouchEnd('ArrowLeft')}
+                      className="w-16 h-16 bg-red-700 rounded-full flex items-center justify-center text-2xl font-bold text-yellow-400 border-4 border-red-500 active:bg-red-600 shadow-lg"
+                    >
+                      ←
+                    </TouchButton>
+                    <TouchButton
+                      onTouchStart={() => handleTouchStart('ArrowRight')}
+                      onTouchEnd={() => handleTouchEnd('ArrowRight')}
+                      className="w-16 h-16 bg-red-700 rounded-full flex items-center justify-center text-2xl font-bold text-yellow-400 border-4 border-red-500 active:bg-red-600 shadow-lg"
+                    >
+                      →
+                    </TouchButton>
+                  </div>
+                  <div className="flex justify-center">
+                    <TouchButton
+                      onTouchStart={() => handleTouchStart('ArrowDown')}
+                      onTouchEnd={() => handleTouchEnd('ArrowDown')}
+                      className="w-16 h-16 bg-gray-700 rounded-full flex items-center justify-center text-2xl font-bold text-yellow-400 border-4 border-gray-500 active:bg-gray-600 shadow-lg"
+                    >
+                      ↓
+                    </TouchButton>
+                  </div>
+                </div>
+                
+                {/* Right side - Fire and Nuke buttons */}
+                <div className="flex flex-col items-center gap-3">
+                  <TouchButton
+                    onTouchStart={handleTouchShoot}
+                    className="w-24 h-24 bg-red-800 rounded-full flex items-center justify-center text-lg font-bold text-yellow-400 border-4 border-red-600 active:bg-red-700 shadow-lg"
+                  >
+                    FIRE
+                  </TouchButton>
+                  <span className="text-yellow-500 text-xs font-mono">AK-47</span>
+                  <TouchButton
+                    onTouchStart={useNuke}
+                    className={`w-20 h-12 rounded-lg flex items-center justify-center text-sm font-bold border-2 shadow-lg ${
+                      nukeAvailable 
+                        ? 'bg-orange-700 border-orange-500 text-yellow-400 active:bg-orange-600' 
+                        : 'bg-gray-700 border-gray-500 text-gray-500'
+                    }`}
+                  >
+                    ☢ NUKE
+                  </TouchButton>
+                </div>
+              </div>
+            </div>
+          )}
+          
+          {/* Desktop Controls Info */}
+          {!isMobile && (
+            <div className="mt-4 text-center">
+              <p className="text-yellow-500 font-mono text-sm">
+                ★ WASD/Arrows: Move | W/UP: Fly | SPACE: Fire | S/Down: Duck | N: NUKE ★
+              </p>
+            </div>
+          )}
+          
+          {/* Designer Credit */}
+          <div className="mt-4 text-center">
+            <p className="text-gray-500 font-mono text-xs">
+              Designed by <span className="text-yellow-500 font-bold">Shreyash</span>
+            </p>
+          </div>
+        </div>
+      );
+    };
+
+    ReactDOM.render(<SovietShooter />, document.getElementById('root'));
+  </script>
+</body>
+</html>
